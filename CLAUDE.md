@@ -72,7 +72,8 @@ x to the right, y down.** Rear camera, not mirrored.
 - The debug overlay (fingertip dot + target box drawn on the camera view) is always on. No toggle.
 - **Two modes** (toggle at the top right of the app, remembered in a file on the phone, `app/src/prefs.ts`):
   - **Normal** (default): one giant Hold-to-talk button fills the screen; the camera page runs hidden behind it;
-    the screen goes dark while an order is in progress (`app/src/screen.ts`, expo-brightness); no /watch broadcast.
+    the camera page is fully drawn but covered (never opacity 0: iOS throttles invisible pages, which kills hand
+    tracking); the screen goes dark while an order is in progress (`app/src/screen.ts`, expo-brightness); no /watch broadcast.
   - **Demo:** the hackathon screen (camera view with box + dot, status, Type/Repeat/Retry/Reset), the camera page
     loads `eyes?broadcast=1` so /watch works, and the screen stays bright. `EXPO_PUBLIC_DEMO=1` only sets the
     default on first launch.
@@ -144,9 +145,9 @@ Designed for blind users. **Few words, never overlapping, never stale.**
   used only for "on", never for "close". No sound effects during guidance (on iOS they can cut off speech).
 - **Press detection** (`flow.ts`): after "Press", wait until the press really happened: the screen
   picture changes (twice in a row), or the finger reached the button then lifted for ~0.8 s.
-  Kiosks act on lift, so we wait 0.5 s, then read. The AI is told the previous screen and reports
+  Kiosks act on lift, so we wait 0.3 s, then read. The AI is told the previous screen and reports
   `sameScreen` if the press didn't take. PIN digits: a steady 1 s hold counts.
-- **Quiet refresh** (`flow.ts` `refresh`): every 2 s while guiding (even after the finger reached the button), the
+- **Quiet refresh** (`flow.ts` `refresh`): every 1 s while guiding (effectively back to back) (even after the finger reached the button), the
   screen is read again. Same page: the box snaps to the button, silently. Page changed (AI says so AND
   the camera hash changed): carry on even if the press was never seen. Never speaks by itself.
 - **Always a fresh read** of the screen (no screen cache on the live path: cached boxes were from

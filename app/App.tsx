@@ -176,6 +176,8 @@ export default function App() {
         {demo && !camReady && <Text style={s.camHint}>Starting camera…</Text>}
       </View>
 
+      {!demo && <View style={s.camCover} pointerEvents="none" />}
+
       {demo && (
         <View style={s.card} accessible accessibilityRole="text" accessibilityLiveRegion="polite">
           <Text style={s.title}>Warmer</Text>
@@ -350,7 +352,10 @@ const s = StyleSheet.create({
   big: { flex: 0.8, backgroundColor: C.warm, borderRadius: 26, alignItems: 'center', justifyContent: 'center', padding: 20 },
   bigText: { color: C.bg, fontSize: 30, fontWeight: '900', textAlign: 'center' },
   // Normal mode: the camera hides behind one button that fills the screen (leaving room for the demo toggle).
-  camHidden: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: 0 },
+  // Fully drawn (never opacity 0: iOS can slow down an invisible web page's animation timer, which runs the
+  // hand tracking) but covered by camCover and the big button.
+  camHidden: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+  camCover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.bg },
   bigFull: { flex: 1, marginTop: 52, backgroundColor: C.warm, borderRadius: 32, alignItems: 'center', justifyContent: 'center', padding: 24 },
   bigFullText: { color: C.bg, fontSize: 40, fontWeight: '900', textAlign: 'center' },
   demoToggle: { position: 'absolute', top: 54, right: 14, backgroundColor: C.card, borderRadius: 18, paddingVertical: 9, paddingHorizontal: 14, zIndex: 10 },

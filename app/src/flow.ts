@@ -287,7 +287,7 @@ export class Flow {
     this.pendingTapLabel = this.target.label;
     this.setTarget(null);
     this.set('planning', 'Reading the screen…');
-    setTimeout(() => this.plan(), 500);
+    setTimeout(() => this.plan(), 300);
   }
 
   async start(goal: string) {
@@ -697,7 +697,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 }
 
 const STEADY_MS = 1000; // finger held still on the button this long = tap
-const REFRESH_MS = 2000; // quiet re-read of the screen while guiding
+const REFRESH_MS = 1000; // quiet re-read of the screen while guiding (back to back: a read itself takes ~2 s)
 const STEADY_RADIUS = 0.03; // "still" = stays within 3% of the camera frame
 
 /** Differing bits between two hex hashes (0 if they can't be compared). */
