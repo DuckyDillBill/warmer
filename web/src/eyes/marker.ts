@@ -3,9 +3,11 @@
 // A colored marker can be found directly in every frame, palm or no palm. (Assistive camera
 // systems like CamIO track a marked stylus for the same reason.)
 //
-// No setup: while the hand IS detected, we look at the color right at the fingertip. If it's
-// clearly not skin (strongly saturated) for a run of frames, that's the marker: lock its hue.
-// From then on we find that color every frame. Bare-hand tracking stays as the fallback.
+// No setup: a BLUE or PINK nail (polish or sticker) is looked for directly from the first frame, even if
+// hand tracking never finds the hand. Once a nail-sized blob is seen in the same place a few frames in a
+// row, its exact hue is locked. While the hand IS detected we also learn the color at the fingertip
+// (any strongly non-skin color). Only small, nail-sized blobs count, so a big blue button on screen is
+// never mistaken for the nail. Bare-hand tracking stays as the fallback.
 type P = { x: number; y: number };
 
 const W = 320; // working resolution (16:9)
@@ -17,6 +19,14 @@ const MIN_PIXELS = 5;
 const LOCK_FRAMES = 6; // consecutive saturated samples at the fingertip to lock a marker color
 const WINDOW = 40; // px search window around the last position
 const LOST_FULL_SCAN_MS = 800; // after this long without a match, scan the whole frame
+// Built-in nail colors, looked for before any marker is locked: blue and pink polish / stickers.
+const PRESET_HUES = [215, 325];
+const PRESET_MIN_SAT = 0.45;
+const PRESET_MIN_VAL = 0.3;
+const PRESET_LOCK_FRAMES = 4; // seen this many frames in a row, near the same spot → lock its hue
+// A nail at working resolution is roughly 3–20 px across. Anything that fills the area around it is part of
+// something bigger (a button, a logo), not a nail.
+const MAX_NAIL_PIXELS = 260;
 
 export class MarkerTracker {
   private canvas = document.createElement('canvas');
@@ -26,6 +36,8 @@ export class MarkerTracker {
   private notMarker = 0;
   private pos: { x: number; y: number } | null = null;
   private lastSeen = 0;
+  private presetRun = 0; // consecutive frames a preset-colored nail was found
+  private presetHues: number[] = [];
 
   constructor() {
     this.canvas.width = W;
@@ -74,46 +86,87 @@ export class MarkerTracker {
 
   /** Find the marker in this frame. Returns its center (normalized) or null. */
   find(video: HTMLVideoElement, now: number): P | null {
-    if (this.hue === null) return null;
+    const locked = this.hue !== null;
+    const hues = locked ? [this.hue!] : PRESET_HUES;
+    const minSat = locked ? MIN_SAT : PRESET_MIN_SAT;
+    const minVal = locked ? MIN_VAL : PRESET_MIN_VAL;
     this.ctx.drawImage(video, 0, 0, W, H);
     const px = this.ctx.getImageData(0, 0, W, H).data;
     const full = !this.pos || now - this.lastSeen > LOST_FULL_SCAN_MS;
-    const x0 = full ? 0 : Math.max(0, this.pos!.x - WINDOW);
-    const x1 = full ? W - 1 : Math.min(W - 1, this.pos!.x + WINDOW);
-    const y0 = full ? 0 : Math.max(0, this.pos!.y - WINDOW);
-    const y1 = full ? H - 1 : Math.min(H - 1, this.pos!.y + WINDOW);
+    // Whole pixels only: pos is fractional (a centroid), and a fractional index reads nothing from the image.
+    const px0 = full ? 0 : Math.round(this.pos!.x), py0 = full ? 0 : Math.round(this.pos!.y);
+    const x0 = full ? 0 : Math.max(0, px0 - WINDOW);
+    const x1 = full ? W - 1 : Math.min(W - 1, px0 + WINDOW);
+    const y0 = full ? 0 : Math.max(0, py0 - WINDOW);
+    const y1 = full ? H - 1 : Math.min(H - 1, py0 + WINDOW);
+    const isMatch = (p: number): number => {
+      const [h, s, v] = hsv(px[p], px[p + 1], px[p + 2]);
+      if (s < minSat || v < minVal) return -1;
+      for (const hue of hues) if (hueDist(h, hue) <= HUE_TOL) return h;
+      return -1;
+    };
 
-    // Vote matching pixels into 8x8 cells; take the busiest cell and average the matches around it.
+    // Vote matching pixels into 8x8 cells.
     const CELL = 8;
     const cols = Math.ceil(W / CELL);
-    const votes = new Uint16Array(cols * Math.ceil(H / CELL));
+    const rows = Math.ceil(H / CELL);
+    const votes = new Uint16Array(cols * rows);
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
-        const p = (y * W + x) * 4;
-        if (this.match(px[p], px[p + 1], px[p + 2])) votes[((y / CELL) | 0) * cols + ((x / CELL) | 0)]++;
+        if (isMatch((y * W + x) * 4) >= 0) votes[((y / CELL) | 0) * cols + ((x / CELL) | 0)]++;
       }
     }
-    let best = -1, bestV = 0;
-    for (let i = 0; i < votes.length; i++) if (votes[i] > bestV) { bestV = votes[i]; best = i; }
-    if (bestV < MIN_PIXELS) return null;
-    const cx = (best % cols) * CELL + CELL / 2;
-    const cy = ((best / cols) | 0) * CELL + CELL / 2;
-    let sx = 0, sy = 0, n = 0;
-    for (let y = Math.max(0, cy - 12); y < Math.min(H, cy + 12); y++) {
-      for (let x = Math.max(0, cx - 12); x < Math.min(W, cx + 12); x++) {
-        const p = (y * W + x) * 4;
-        if (this.match(px[p], px[p + 1], px[p + 2])) { sx += x; sy += y; n++; }
+    // Best cells first; take the first one that is nail-sized (not part of a big colored area).
+    const order: number[] = [];
+    for (let i = 0; i < votes.length; i++) if (votes[i] >= MIN_PIXELS) order.push(i);
+    order.sort((a, b) => votes[b] - votes[a]);
+    // Cells inside a big colored area get rejected below; mark their surroundings so we skip past them fast.
+    const rejected = new Uint8Array(votes.length);
+    for (const best of order) {
+      if (rejected[best]) continue;
+      const cx = (best % cols) * CELL + CELL / 2;
+      const cy = ((best / cols) | 0) * CELL + CELL / 2;
+      let sx = 0, sy = 0, n = 0, hueSum = 0;
+      for (let y = Math.max(0, cy - 12); y < Math.min(H, cy + 12); y++) {
+        for (let x = Math.max(0, cx - 12); x < Math.min(W, cx + 12); x++) {
+          const h = isMatch((y * W + x) * 4);
+          if (h >= 0) { sx += x; sy += y; n++; hueSum += h; }
+        }
       }
+      const rejectAround = () => {
+        const bc = best % cols, br = (best / cols) | 0;
+        for (let r = br - 2; r <= br + 2; r++) for (let c = bc - 2; c <= bc + 2; c++) if (r >= 0 && r < rows && c >= 0 && c < cols) rejected[r * cols + c] = 1;
+      };
+      if (n < MIN_PIXELS) continue;
+      if (n > MAX_NAIL_PIXELS) { rejectAround(); continue; }
+      // Ring check: a nail is a small island. Lots of the same color just outside it = a bigger object.
+      let ring = 0;
+      for (let y = Math.max(0, cy - 24); y < Math.min(H, cy + 24); y += 2) {
+        for (let x = Math.max(0, cx - 24); x < Math.min(W, cx + 24); x += 2) {
+          if (Math.abs(x - cx) < 13 && Math.abs(y - cy) < 13) continue;
+          if (isMatch((y * W + x) * 4) >= 0) ring++;
+        }
+      }
+      if (ring > n / 3 + 6) { rejectAround(); continue; }
+      const pos = { x: sx / n, y: sy / n };
+      if (!locked) this.notePreset(pos, hueSum / n);
+      this.pos = pos;
+      this.lastSeen = now;
+      return { x: pos.x / W, y: pos.y / H };
     }
-    if (n < MIN_PIXELS) return null;
-    this.pos = { x: sx / n, y: sy / n };
-    this.lastSeen = now;
-    return { x: this.pos.x / W, y: this.pos.y / H };
+    if (!locked) this.presetRun = 0;
+    return null;
   }
 
-  private match(r: number, g: number, b: number): boolean {
-    const [h, s, v] = hsv(r, g, b);
-    return s >= MIN_SAT && v >= MIN_VAL && hueDist(h, this.hue!) <= HUE_TOL;
+  /** A preset-colored nail seen in about the same place several frames in a row → lock its real hue. */
+  private notePreset(pos: { x: number; y: number }, hue: number) {
+    const near = this.pos && Math.hypot(pos.x - this.pos.x, pos.y - this.pos.y) < 20;
+    this.presetRun = near ? this.presetRun + 1 : 1;
+    this.presetHues = near ? [...this.presetHues.slice(-5), hue] : [hue];
+    if (this.presetRun >= PRESET_LOCK_FRAMES) {
+      const sorted = [...this.presetHues].sort((a, b) => a - b);
+      this.hue = sorted[sorted.length >> 1];
+    }
   }
 }
 

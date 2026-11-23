@@ -252,6 +252,7 @@ let frames = 0;
 let fpsT = performance.now();
 let fps = 0;
 
+let lastMarkerAt = 0;
 function loop() {
   const now = performance.now();
   if (landmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
@@ -260,8 +261,9 @@ function loop() {
     const hand = res.landmarks?.[0];
     // Learn the fingertip marker's color whenever the hand is visible (cheap: every other frame).
     if (hand && frames % 2 === 0) marker.calibrate(video, { x: hand[8].x, y: hand[8].y }, { x: hand[7].x, y: hand[7].y });
-    const mk = marker.locked ? marker.find(video, now) : null;
+    const mk = marker.find(video, now); // blue/pink nail first, even before it's locked
     if (mk) {
+      lastMarkerAt = now;
       // Marker found: most reliable fingertip we have. Works even when the palm is out of view.
       lastHandAt = now;
       fingertip = mk;
@@ -328,7 +330,7 @@ function loop() {
     fps = frames;
     frames = 0;
     fpsT = now;
-    if (debug) statusEl.textContent = `${fps} fps · ${fingertip ? 'finger' : 'no finger'} · ${marker.locked ? 'marker ✓' : 'no marker'} · ${cameraLabel || 'camera'} · ${inApp ? 'in app' : 'browser'}`;
+    if (debug) statusEl.textContent = `${fps} fps · ${fingertip ? 'finger' : 'no finger'} · ${marker.locked ? 'marker ✓' : fingertip && lastMarkerAt === now ? 'nail' : 'no marker'} · ${cameraLabel || 'camera'} · ${inApp ? 'in app' : 'browser'}`;
   }
   draw();
   requestAnimationFrame(loop);

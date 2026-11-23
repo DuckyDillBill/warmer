@@ -152,9 +152,11 @@ Designed for blind users. **Few words, never overlapping, never stale.**
   the camera hash changed): carry on even if the press was never seen. Never speaks by itself.
 - **Always a fresh read** of the screen (no screen cache on the live path: cached boxes were from
   where the phone used to be, and kiosk screens look alike).
-- **Finger:** best = a small **blue or pink sticker on the fingernail** (`eyes/marker.ts`), found every
-  frame even with the palm out of view. It auto-calibrates: when the hand is visible, the color at the
-  fingertip is checked; a strong non-skin color gets locked as the marker. Fallbacks: MediaPipe hand
+- **Finger:** best = a **blue or pink nail** (polish or sticker, `eyes/marker.ts`), looked for directly from the
+  first frame (no hand tracking needed), found every frame even with the palm out of view. Only small,
+  nail-sized islands of color count (a big blue button is ignored); its exact hue locks after 4 frames in the
+  same spot. It also still learns any strong non-skin color at the fingertip while the hand is visible.
+  Debug line shows `nail` / `marker ✓`. Fallbacks: MediaPipe hand
   landmarks, then following the fingertip by appearance for 1.5 s (`eyes/fingertip.ts`).
 - **Box accuracy:** Gemini gives box + exact center point; the camera page snaps the box to the
   button's real edges (`eyes/refine.ts`) and keeps it on the button as the phone moves (`eyes/tracker.ts`).
